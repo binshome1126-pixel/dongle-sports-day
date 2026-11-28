@@ -12,8 +12,10 @@
   const JUMP_V = 780;
   const RADIUS = 22;         // 캐릭터 반지름
   const SPEED = 95;          // 좌우로 오가는 속도
-  const WOBBLE = 0.42;       // 밟고 나서 떨어지기 전까지 흔들리는 시간
-  const FALL_G = 1700;
+  const WOBBLE_START = 1.25; // 첫 섬들: 밟고 나서 흔들리는 시간(초)
+  const WOBBLE_END = 0.5;    // 높이 올라간 뒤의 흔들리는 시간
+  const FALL_START = 380;    // 첫 섬들이 떨어지는 가속도(느림)
+  const FALL_END = 1900;     // 높이 올라간 뒤의 가속도(빠름)
   const GAP_MIN = 88;
   const GAP_MAX = 118;
   const COUNTDOWN = 3.2;
@@ -52,7 +54,13 @@
       lane.lastY += GAP_MIN + lane.rand() * (GAP_MAX - GAP_MIN);
       const w = 92 + lane.rand() * 30;
       const x = w / 2 + 8 + lane.rand() * (LANE_W - w - 16);
-      lane.islands.push({ x, w, y: lane.lastY, off: 0, vy: 0, t: 0, state: 'idle', n: lane.count });
+      // 올라갈수록(섬 번호가 커질수록) 흔들리는 시간은 짧아지고 떨어지는 속도는 빨라진다.
+      const d = Math.min(1, lane.count / 35);
+      lane.islands.push({
+        x, w, y: lane.lastY, off: 0, vy: 0, t: 0, state: 'idle', n: lane.count,
+        wobble: WOBBLE_START + (WOBBLE_END - WOBBLE_START) * d,
+        fg: FALL_START + (FALL_END - FALL_START) * d
+      });
     }
   }
 
@@ -68,9 +76,9 @@
     for (const i of lane.islands) {
       if (i.state === 'wobble') {
         i.t += dt;
-        if (i.t >= WOBBLE) i.state = 'fall';
+        if (i.t >= i.wobble) i.state = 'fall';
       } else if (i.state === 'fall') {
-        i.vy += FALL_G * dt;
+        i.vy += i.fg * dt;
         i.off -= i.vy * dt;
       }
     }
@@ -130,10 +138,16 @@
 
   function drawIsland(ctx, i, sy, time) {
     const ty = sy(top(i));
-    const shake = i.state === 'wobble' && i.t > 0 ? Math.sin(time * 70) * 2.2 : 0;
+    // 흔들흔들: 밟은 뒤 떨어질 때가 가까울수록 더 크게 흔들린다.
+    const prog = i.state === 'wobble' && i.wobble ? Math.min(1, Math.max(0, i.t / i.wobble)) : 0;
+    const shake = i.state === 'wobble' ? Math.sin(time * 16) * (1.5 + 4.5 * prog) : 0;
+    const tilt = i.state === 'wobble' ? Math.sin(time * 13) * (0.02 + 0.07 * prog) : 0;
     const x = i.x + shake;
     const hw = i.w / 2;
     ctx.save();
+    ctx.translate(x, ty);
+    ctx.rotate(tilt);
+    ctx.translate(-x, -ty);
     ctx.globalAlpha = i.state === 'fall' ? Math.max(0, 1 + i.off / 320) : 1;
     ctx.beginPath();
     ctx.moveTo(x - hw, ty);
