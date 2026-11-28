@@ -2,7 +2,9 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6f50bf">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>패밀리 퀘스트</title>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./character.js"></script>
@@ -11,72 +13,80 @@
 </head>
 <body data-theme="weekday">
   <header class="top">
-    <h1 class="brand">패밀리 퀘스트</h1>
-    <span id="day-chip" class="chip"></span>
+    <h1 class="brand"><span class="brand-mark" aria-hidden="true">★</span>패밀리 퀘스트</h1>
+    <div class="hud">
+      <span id="family-chip" class="chip chip-quest"></span>
+      <span id="day-chip" class="chip"></span>
+    </div>
   </header>
   <p id="storage-warning" class="banner" role="status" hidden>이번 창에서만 저장돼요</p>
 
   <main>
-    <!-- 첫 화면: 오늘의 약속 -->
-    <section id="screen-home" class="screen" aria-label="오늘의 약속" hidden>
-      <ol class="steps" aria-label="사용 순서">
-        <li><b>1</b>누가 할까요?</li>
-        <li><b>2</b>약속 고르기</li>
-        <li><b>3</b>완료 누르기</li>
-      </ol>
-      <div id="member-tabs" class="member-tabs" role="group" aria-label="누가 할까요?"></div>
+    <!-- 첫 화면: 오늘의 퀘스트 -->
+    <section id="screen-home" class="screen home" aria-label="오늘의 퀘스트" hidden>
+      <aside class="panel party">
+        <h2 class="panel-title">가족 파티</h2>
+        <div id="member-tabs" class="party-list" role="group" aria-label="누가 할까요?"></div>
+      </aside>
 
-      <div class="mission-card">
-        <p class="eyebrow">오늘의 약속 · 하나를 골라요</p>
-        <div id="mission-list" class="mission-list" role="radiogroup" aria-label="오늘의 약속"></div>
-        <button id="complete-btn" class="big-btn" type="button">완료</button>
-        <p id="complete-note" class="note" aria-live="polite"></p>
+      <div class="panel quests">
+        <div class="quest-head">
+          <div>
+            <p class="eyebrow">오늘의 퀘스트</p>
+            <h2 id="quest-title" class="panel-title"></h2>
+          </div>
+          <p id="quest-count" class="quest-count"></p>
+        </div>
+        <div class="bar" role="progressbar" aria-label="오늘 완료한 퀘스트"><span id="quest-bar"></span></div>
+        <p class="hint">할 일을 마치면 <b>완료</b>를 눌러요. 하나 끝낼 때마다 <span class="coin-pill">+10 코인</span></p>
+        <div id="mission-list" class="quest-list"></div>
       </div>
 
-      <div class="side-grid">
-        <div class="coin-card">
-          <p class="eyebrow">내 코인</p>
-          <p class="coin-line"><strong id="coin-count">0</strong><span> 코인</span></p>
-        </div>
-        <div class="pet-card">
-          <p class="eyebrow">내 동글이</p>
-          <canvas id="pet-canvas" class="dongle" data-css="200" aria-label="내 동글이"></canvas>
-          <p id="pet-stage" class="pet-stage"></p>
-          <p id="snack-line" class="snack-line"></p>
-          <button id="feed-btn" class="mid-btn" type="button">별간식 먹이기 · 10코인</button>
-          <p id="feed-note" class="note" aria-live="polite"></p>
-        </div>
-      </div>
+      <aside class="panel pet">
+        <p class="eyebrow">내 동글이</p>
+        <p class="level" id="pet-level"></p>
+        <canvas id="pet-canvas" class="dongle" data-css="220" aria-label="내 동글이"></canvas>
+        <p id="pet-stage" class="pet-stage"></p>
+        <div id="star-row" class="star-row" aria-hidden="true"></div>
+        <p id="snack-line" class="snack-line"></p>
+        <div class="wallet"><span class="coin-icon" aria-hidden="true"></span><strong id="coin-count">0</strong><span>코인</span></div>
+        <button id="feed-btn" class="feed-btn" type="button">별간식 먹이기 · 10코인</button>
+        <p id="feed-note" class="note" aria-live="polite"></p>
+      </aside>
 
       <button id="reset-btn" class="link-btn" type="button">기록 처음부터 지우기</button>
     </section>
 
     <!-- 일요일 게임: 캐릭터와 시작 버튼 -->
-    <section id="screen-ready" class="screen" aria-label="일요일 가족 게임" hidden>
-      <h2 class="screen-title">일요일 가족 게임</h2>
+    <section id="screen-ready" class="screen ready" aria-label="일요일 가족 게임" hidden>
+      <div class="ready-head">
+        <p class="eyebrow">일요일 가족 게임</p>
+        <h2 class="screen-title">섬 오르기</h2>
+        <p class="screen-sub">내 키를 눌러 점프! 밟은 섬은 곧 떨어져요.</p>
+      </div>
       <ul id="roster" class="roster"></ul>
-      <button id="start-btn" class="big-btn" type="button">시작</button>
+      <button id="start-btn" class="big-btn start-btn" type="button">시작</button>
     </section>
 
     <!-- 경기 화면 -->
-    <section id="screen-game" class="screen" aria-label="경기" hidden>
+    <section id="screen-game" class="screen game" aria-label="경기" hidden>
       <div id="game-stage"></div>
       <button id="leave-btn" class="ghost-btn" type="button">그만하기</button>
     </section>
 
     <!-- 결과 -->
-    <section id="screen-result" class="screen" aria-label="경기 결과" hidden>
+    <section id="screen-result" class="screen result" aria-label="경기 결과" hidden>
       <div id="result-body" class="result-card" aria-live="polite"></div>
       <div class="result-actions">
         <button id="again-btn" class="big-btn" type="button">한 판 더</button>
-        <button id="result-home" class="ghost-btn" type="button">미션 화면으로</button>
+        <button id="result-home" class="ghost-btn" type="button">퀘스트 화면으로</button>
       </div>
     </section>
   </main>
 
   <!-- 첫 화면 아래에 놓인 일요일 게임 버튼 -->
   <div id="home-bottom" class="home-bottom" hidden>
-    <button id="to-game" class="game-go" type="button">일요일 · 가족 게임</button>
+    <button id="to-game" class="game-go" type="button">일요일 · 가족 게임<small>모두 모여 섬 오르기!</small></button>
   </div>
 
   <p id="toast" class="toast" role="status" aria-live="polite"></p>

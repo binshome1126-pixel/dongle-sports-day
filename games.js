@@ -150,7 +150,7 @@
     ctx.restore();
   }
 
-  function drawLane(ctx, lane, rx, rw, rh, time) {
+  function drawLane(ctx, lane, rx, ry, rw, rh, time) {
     const s = rw / LANE_W;
     const Hl = rh / s;
     const sy = (wy) => Hl - (wy - lane.cam);
@@ -158,9 +158,9 @@
     const pl = lane.player;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(rx, 0, rw, rh);
+    ctx.rect(rx, ry, rw, rh);
     ctx.clip();
-    ctx.translate(rx, 0);
+    ctx.translate(rx, ry);
     ctx.scale(s, s);
 
     const g = ctx.createLinearGradient(0, 0, 0, Hl);
@@ -263,10 +263,21 @@
     let H = 0;
     let dpr = 1;
 
+    let cols = lanes.length;
+    let rows = 1;
+    let cw = 0;
+    let ch = 0;
+
+    // 좁은 화면(폰)에서는 3~4명을 2×2로 놓아 칸을 크게 쓴다.
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       W = Math.max(280, mount.clientWidth || 640);
-      H = Math.round(Math.max(380, Math.min(window.innerHeight * 0.7, 620)));
+      cols = W < 560 && lanes.length > 2 ? 2 : lanes.length;
+      rows = Math.ceil(lanes.length / cols);
+      const maxH = rows > 1 ? 780 : 620;
+      H = Math.round(Math.max(380, Math.min(window.innerHeight * (rows > 1 ? 0.78 : 0.7), maxH)));
+      cw = W / cols;
+      ch = H / rows;
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       canvas.style.height = H + 'px';
@@ -308,8 +319,10 @@
     window.addEventListener('resize', resize, sig);
     canvas.addEventListener('pointerdown', (e) => {
       const r = canvas.getBoundingClientRect();
-      const i = Math.min(lanes.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * lanes.length)));
-      press(i);
+      const col = Math.min(cols - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * cols)));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * rows)));
+      const i = row * cols + col;
+      if (i < lanes.length) press(i);
     }, sig);
 
     function finish() {
@@ -329,7 +342,7 @@
       const time = now / 1000;
       clock += dt;
 
-      const Hl = H / (W / lanes.length / LANE_W);
+      const Hl = ch / (cw / LANE_W);
       if (phase === 'count' && clock >= COUNTDOWN) {
         phase = 'play';
         clock = 0;
@@ -348,14 +361,12 @@
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      const lw = W / lanes.length;
       lanes.forEach((l, i) => {
-        drawLane(ctx, l, i * lw, lw, H, time);
-        if (i) {
-          ctx.fillStyle = 'rgba(47,42,69,0.35)';
-          ctx.fillRect(i * lw - 1, 0, 2, H);
-        }
+        drawLane(ctx, l, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch, time);
       });
+      ctx.fillStyle = 'rgba(47,42,69,0.35)';
+      for (let c = 1; c < cols; c++) ctx.fillRect(c * cw - 1, 0, 2, H);
+      for (let r = 1; r < rows; r++) ctx.fillRect(0, r * ch - 1, W, 2);
 
       // 가운데 안내
       const fs = Math.min(W, 640);
