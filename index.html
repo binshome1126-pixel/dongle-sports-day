@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>동글운동회</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./character.js"></script>
+  <script defer src="./games.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body data-theme="weekday">
+  <header class="top">
+    <h1 class="brand">동글운동회</h1>
+    <span id="day-chip" class="chip"></span>
+  </header>
+  <p id="storage-warning" class="banner" role="status" hidden>이번 창에서만 저장돼요</p>
+
+  <main>
+    <!-- 첫 화면: 오늘의 약속 -->
+    <section id="screen-home" class="screen" aria-label="오늘의 약속" hidden>
+      <ol class="steps" aria-label="사용 순서">
+        <li><b>1</b>누가 할까요?</li>
+        <li><b>2</b>약속 고르기</li>
+        <li><b>3</b>완료 누르기</li>
+      </ol>
+      <div id="member-tabs" class="member-tabs" role="group" aria-label="누가 할까요?"></div>
+
+      <div class="mission-card">
+        <p class="eyebrow">오늘의 약속 · 하나를 골라요</p>
+        <div id="mission-list" class="mission-list" role="radiogroup" aria-label="오늘의 약속"></div>
+        <button id="complete-btn" class="big-btn" type="button">완료</button>
+        <p id="complete-note" class="note" aria-live="polite"></p>
+      </div>
+
+      <div class="side-grid">
+        <div class="coin-card">
+          <p class="eyebrow">내 코인</p>
+          <p class="coin-line"><strong id="coin-count">0</strong><span> 코인</span></p>
+        </div>
+        <div class="pet-card">
+          <p class="eyebrow">내 동글이</p>
+          <canvas id="pet-canvas" class="dongle" data-css="200" aria-label="내 동글이"></canvas>
+          <p id="pet-stage" class="pet-stage"></p>
+          <p id="snack-line" class="snack-line"></p>
+          <button id="feed-btn" class="mid-btn" type="button">별간식 먹이기 · 10코인</button>
+          <p id="feed-note" class="note" aria-live="polite"></p>
+        </div>
+      </div>
+
+      <button id="reset-btn" class="link-btn" type="button">기록 처음부터 지우기</button>
+    </section>
+
+    <!-- 일요일 게임: 캐릭터와 시작 버튼 -->
+    <section id="screen-ready" class="screen" aria-label="일요일 가족 게임" hidden>
+      <h2 class="screen-title">일요일 가족 게임</h2>
+      <ul id="roster" class="roster"></ul>
+      <button id="start-btn" class="big-btn" type="button">시작</button>
+    </section>
+
+    <!-- 경기 화면 -->
+    <section id="screen-game" class="screen" aria-label="경기" hidden>
+      <div id="game-stage"></div>
+      <button id="leave-btn" class="ghost-btn" type="button">그만하기</button>
+    </section>
+
+    <!-- 결과 -->
+    <section id="screen-result" class="screen" aria-label="경기 결과" hidden>
+      <div id="result-body" class="result-card" aria-live="polite"></div>
+      <div class="result-actions">
+        <button id="again-btn" class="big-btn" type="button">한 판 더</button>
+        <button id="result-home" class="ghost-btn" type="button">미션 화면으로</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 첫 화면 아래에 놓인 일요일 게임 버튼 -->
+  <div id="home-bottom" class="home-bottom" hidden>
+    <button id="to-game" class="game-go" type="button">일요일 · 가족 게임</button>
+  </div>
+
+  <p id="toast" class="toast" role="status" aria-live="polite"></p>
+</body>
+</html>
