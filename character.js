@@ -8,7 +8,67 @@
     ctx.fill();
   }
 
-  function sprout(ctx, time, pose) {
+  // 네 갈래 반짝이 별
+  function sparkle(ctx, x, y, r, rot, fill, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      const rad = i % 2 === 0 ? r : r * 0.32;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 새싹 끝에 피는 꽃 (2단계는 분홍, 3단계는 금빛)
+  function flower(ctx, x, y, golden, time) {
+    const grow = 1 + Math.sin(time * 3) * 0.05;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(grow, grow);
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5 - Math.PI / 2;
+      oval(ctx, Math.cos(a) * 0.11, Math.sin(a) * 0.11, 0.085, 0.085, golden ? '#ffe27a' : '#ff9db7');
+    }
+    oval(ctx, 0, 0, 0.065, 0.065, golden ? '#ff9a3c' : '#ffd54a');
+    ctx.restore();
+  }
+
+  // 몸 뒤에서 은은하게 비치는 빛 (2단계는 약하게, 3단계는 강하게)
+  function aura(ctx, snacks, time) {
+    const strong = snacks >= 3;
+    const pulse = 1 + Math.sin(time * 2.2) * 0.05;
+    const r = (strong ? 1.55 : 1.3) * pulse;
+    const g = ctx.createRadialGradient(0, 0.05, 0.4, 0, 0.05, r);
+    g.addColorStop(0, strong ? 'rgba(255,226,120,0.62)' : 'rgba(255,244,210,0.45)');
+    g.addColorStop(1, 'rgba(255,226,120,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0.05, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 몸 주위를 도는 반짝이들
+  function orbit(ctx, snacks, time) {
+    const count = snacks >= 3 ? 6 : 3;
+    for (let k = 0; k < count; k++) {
+      const a = time * 0.9 + k * Math.PI * 2 / count;
+      const x = Math.cos(a) * 1.28;
+      const y = Math.sin(a) * 0.52 - 0.12;
+      const tw = 0.5 + 0.5 * Math.sin(time * 4 + k * 1.7);
+      const gold = snacks >= 3 || k % 2 === 0;
+      sparkle(ctx, x, y, 0.11 + 0.07 * tw, time * 0.8 + k, gold ? '#ffd54a' : '#ffffff', 0.55 + 0.45 * tw);
+    }
+  }
+
+  function sprout(ctx, time, pose, snacks) {
     ctx.save();
     ctx.translate(0.04, -0.81);
     ctx.rotate(Math.sin(time * 2.4 - 0.6) * 0.065 + pose * 0.22);
@@ -32,6 +92,7 @@
     ctx.fillStyle = '#a5dc76';
     ctx.fill();
     ctx.stroke();
+    if (snacks >= 2) flower(ctx, 0.06, -0.4, snacks >= 3, time);
     ctx.restore();
   }
 
@@ -82,12 +143,13 @@
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
+      if (snacks >= 2) aura(ctx, snacks, time);
       if (snacks >= 3) starTail(ctx, time, strength);
       for (const side of [-1, 1]) {
         oval(ctx, side * 0.46, 0.74, 0.22, 0.14, '#514458', side * 0.12);
         oval(ctx, side * 0.46, 0.72, 0.19, 0.11, color, side * 0.12);
       }
-      if (snacks >= 1) sprout(ctx, time, strength);
+      if (snacks >= 1) sprout(ctx, time, strength, snacks);
 
       // A wide base and slightly narrower crown give the body a soft mochi silhouette.
       ctx.beginPath();
@@ -141,6 +203,9 @@
       ctx.strokeStyle = faceInk;
       ctx.lineWidth = 0.040;
       ctx.stroke();
+
+      // 간식을 먹을수록 화려해진다: 2개부터 반짝이가 돌고, 3개면 더 많이 돈다.
+      if (snacks >= 2) orbit(ctx, snacks, time);
     } finally {
       ctx.restore();
     }

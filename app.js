@@ -16,7 +16,7 @@
   const FALLBACK_MISSIONS = ['오늘의 약속 지키기'];
   const GAME_ID = 'island-climb';
   const KEY_SETS = { 2: ['A', 'L'], 3: ['A', 'G', 'L'], 4: ['A', 'F', 'J', 'L'] };
-  const PET_STAGES = ['기본 동글이', '새싹 동글이', '새싹 동글이', '꼬리별 동글이'];
+  const PET_STAGES = ['기본 동글이', '새싹 동글이', '꽃 핀 동글이', '꼬리별 동글이'];
   const DPR = Math.min(window.devicePixelRatio || 1, 2);
 
   const $ = (id) => document.getElementById(id);
