@@ -1,5 +1,6 @@
 /* 섬 오르기: 위로 떠 있는 섬을 밟으며 올라가는 점프 게임.
    밟은 섬은 잠깐 흔들린 뒤 아래로 떨어지므로 빨리 다음 섬으로 점프해야 한다.
+   캐릭터는 섬 위에서만 왔다 갔다 하고, 키를 누르면 보던 방향으로 점프한다.
    사람마다 자기 키(2명 A/L, 3명 A/G/L, 4명 A/F/J/L)로 자기 칸에서 동시에 달린다.
    공개 함수: window.DongleGames.start({mount, gameId, players, onFinish}) -> {destroy()}
    결과: {gameId:'island-climb', scores:{id:올라간 섬 수}, winnerIds:[id,...]} */
@@ -11,16 +12,16 @@
   const GRAVITY = 1900;
   const JUMP_V = 780;
   const RADIUS = 22;         // 캐릭터 반지름
-  const SPEED = 95;          // 좌우로 오가는 속도
-  const WOBBLE_START = 1.25; // 첫 섬들: 밟고 나서 흔들리는 시간(초)
-  const WOBBLE_END = 0.5;    // 높이 올라간 뒤의 흔들리는 시간
-  const FALL_START = 380;    // 첫 섬들이 떨어지는 가속도(느림)
-  const FALL_END = 1900;     // 높이 올라간 뒤의 가속도(빠름)
-  const GAP_MIN = 88;
-  const GAP_MAX = 118;
+  const WALK = 95;           // 섬 위에서 왔다 갔다 하는 속도
+  const AIR_V = 125;         // 점프하면 보던 방향으로 날아가는 속도
+  const EDGE = 8;            // 섬 가장자리에서 방향을 바꾸는 여유(섬 밖으로는 나가지 않는다)
+  const WOBBLE_START = 1.7;  // 첫 섬들: 밟고 나서 흔들리는 시간(초)
+  const WOBBLE_END = 0.9;    // 높이 올라간 뒤의 흔들리는 시간
+  const FALL_START = 320;    // 첫 섬들이 떨어지는 가속도(느림)
+  const FALL_END = 1500;     // 높이 올라간 뒤의 가속도(빠름)
+  const GAP_MIN = 86;        // 섬 사이 세로 간격
   const COUNTDOWN = 3.2;
   const TIME_LIMIT = 60;
-  const BUFFER = 0.14;       // 착지 직전에 누른 키도 인정하는 시간
   const KEY_SETS = { 1: ['A'], 2: ['A', 'L'], 3: ['A', 'G', 'L'], 4: ['A', 'F', 'J', 'L'] };
   const FONT = '"Malgun Gothic","Apple SD Gothic Neo",sans-serif';
 
@@ -43,21 +44,41 @@
       islands: [ground],
       lastY: 0,
       count: 0,
+      prevC: ground.x,   // 직전 섬의 가운데
+      side: 1,           // 다음 섬이 있는 쪽(+1 오른쪽, -1 왼쪽)
       cam: -64,
-      p: { x: LANE_W / 2, y: 0, vy: 0, island: ground, dir: 1, alive: true, score: 0, buf: 0 }
+      p: { x: ground.x, y: 0, vy: 0, vx: 0, island: ground, dir: 1, alive: true, score: 0 }
     };
   }
 
+  // 점프 거리(공중 시간 x 가로 속도)를 계산해서 섬을 놓는다.
+  // 닿을 수는 있지만 가장자리 쪽에서 정확히 뛰어야 하는 아슬아슬한 간격이고,
+  // 올라갈수록 섬이 좁아지고 간격의 오차가 커진다.
   function generate(lane, upto) {
     while (lane.lastY < upto) {
       lane.count += 1;
-      lane.lastY += GAP_MIN + lane.rand() * (GAP_MAX - GAP_MIN);
-      const w = 92 + lane.rand() * 30;
-      const x = w / 2 + 8 + lane.rand() * (LANE_W - w - 16);
-      // 올라갈수록(섬 번호가 커질수록) 흔들리는 시간은 짧아지고 떨어지는 속도는 빨라진다.
       const d = Math.min(1, lane.count / 35);
+      const gap = GAP_MIN + 14 * d + lane.rand() * 22;
+      const w = 112 - 34 * d + lane.rand() * 14;
+      const air = (JUMP_V + Math.sqrt(JUMP_V * JUMP_V - 2 * GRAVITY * gap)) / GRAVITY; // 그 높이로 내려오며 닿는 시간
+      const reach = AIR_V * air;
+      const lo = -(40 + 15 * d);
+      const hi = 30 + 15 * d;
+      const u = lo + lane.rand() * (hi - lo);
+      const minC = w / 2 + 6;
+      const maxC = LANE_W - w / 2 - 6;
+      let side = lane.side;
+      let c = lane.prevC + side * (reach + u);
+      if ((c < minC || c > maxC) && lane.count > 1) { // 첫 섬은 처음 보던 오른쪽에 둔다
+        side = -side;
+        c = lane.prevC + side * (reach + u);
+      }
+      c = Math.max(minC, Math.min(maxC, c));
+      lane.prevC = c;
+      lane.side = -side; // 착지하면 몸을 돌리므로 다음은 반대쪽
+      lane.lastY += gap;
       lane.islands.push({
-        x, w, y: lane.lastY, off: 0, vy: 0, t: 0, state: 'idle', n: lane.count,
+        x: c, w, y: lane.lastY, off: 0, vy: 0, t: 0, state: 'idle', n: lane.count,
         wobble: WOBBLE_START + (WOBBLE_END - WOBBLE_START) * d,
         fg: FALL_START + (FALL_END - FALL_START) * d
       });
@@ -68,8 +89,8 @@
 
   function jump(p) {
     p.vy = JUMP_V;
+    p.vx = p.dir * AIR_V;
     p.island = null;
-    p.buf = 0;
   }
 
   function stepLane(lane, dt, Hl) {
@@ -84,33 +105,38 @@
     }
     const p = lane.p;
     if (!p.alive) return;
-    p.buf = Math.max(0, p.buf - dt);
-    p.x += p.dir * SPEED * dt;
-    const lo = RADIUS * 0.6;
-    const hi = LANE_W - RADIUS * 0.6;
-    if (p.x > hi) { p.x = hi; p.dir = -1; }
-    if (p.x < lo) { p.x = lo; p.dir = 1; }
 
     if (p.island) {
-      p.y = top(p.island);
+      // 섬 위에서만 왔다 갔다 한다.
+      const i = p.island;
+      const lo = i.x - i.w / 2 + EDGE;
+      const hi = i.x + i.w / 2 - EDGE;
+      p.x += p.dir * WALK * dt;
+      if (p.x >= hi) { p.x = hi; p.dir = -1; }
+      if (p.x <= lo) { p.x = lo; p.dir = 1; }
+      p.y = top(i);
     } else {
+      // 점프하면 보던 방향으로 계속 날아간다.
       const prev = p.y;
+      p.x = Math.max(RADIUS * 0.6, Math.min(LANE_W - RADIUS * 0.6, p.x + p.vx * dt));
       p.vy -= GRAVITY * dt;
       p.y += p.vy * dt;
       if (p.vy <= 0) {
         for (const i of lane.islands) {
           if (i.state === 'fall') continue;
           const t = top(i);
-          if (prev >= t - 0.5 && p.y <= t && Math.abs(p.x - i.x) <= i.w / 2 + 4) {
+          if (prev >= t - 0.5 && p.y <= t && Math.abs(p.x - i.x) <= i.w / 2 + 2) {
             p.y = t;
             p.vy = 0;
             p.island = i;
+            if (p.vx !== 0) p.dir = p.vx > 0 ? -1 : 1; // 착지하면 몸을 돌려 다음 섬 쪽을 본다
+            p.vx = 0;
+            p.x = Math.max(i.x - i.w / 2 + EDGE, Math.min(i.x + i.w / 2 - EDGE, p.x));
             if (i.state === 'idle' && !i.solid) {
               i.state = 'wobble';
               i.t = 0;
               if (i.n > 0) p.score += 1;
             }
-            if (p.buf > 0) jump(p);
             break;
           }
         }
@@ -125,7 +151,6 @@
       p.island = null;
     }
   }
-
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -212,6 +237,18 @@
         ctx.fillStyle = pl.color;
         ctx.beginPath();
         ctx.arc(p.x, feet - RADIUS, RADIUS, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 섬 위에 있을 때: 점프하면 날아갈 방향을 화살표로 보여 준다.
+      if (p.island) {
+        const ax = p.x + p.dir * (RADIUS + 14);
+        const ay = feet - RADIUS;
+        ctx.fillStyle = 'rgba(47,42,69,0.6)';
+        ctx.beginPath();
+        ctx.moveTo(ax + p.dir * 9, ay);
+        ctx.lineTo(ax - p.dir * 3, ay - 8);
+        ctx.lineTo(ax - p.dir * 3, ay + 8);
+        ctx.closePath();
         ctx.fill();
       }
     }
@@ -315,7 +352,6 @@
       const p = lanes[i].p;
       if (!p.alive) return;
       if (p.island) jump(p);
-      else p.buf = BUFFER;
     }
 
     const ac = new AbortController();
@@ -432,5 +468,5 @@
     };
   }
 
-  window.DongleGames = { start, gameIds: [GAME_ID] };
+  window.DongleGames = { start, gameIds: [GAME_ID], _sim: { makeLane, generate, stepLane, jump, top } };
 })();
