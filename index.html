@@ -7,7 +7,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>패밀리 퀘스트</title>
   <link rel="stylesheet" href="./style.css">
+  <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script defer src="./character.js"></script>
+  <script defer src="./net.js"></script>
   <script defer src="./games.js"></script>
   <script defer src="./app.js"></script>
 </head>
@@ -15,20 +17,29 @@
   <header class="top">
     <h1 class="brand"><span class="brand-mark" aria-hidden="true">★</span>패밀리 퀘스트</h1>
     <div class="hud">
-      <span id="family-chip" class="chip chip-quest"></span>
-      <span id="day-chip" class="chip"></span>
+      <span id="quest-chip" class="chip chip-quest" hidden></span>
+      <button id="user-chip" class="chip chip-user" type="button" hidden></button>
     </div>
   </header>
   <p id="storage-warning" class="banner" role="status" hidden>이번 창에서만 저장돼요</p>
 
   <main>
-    <!-- 첫 화면: 오늘의 퀘스트 -->
-    <section id="screen-home" class="screen home" aria-label="오늘의 퀘스트" hidden>
-      <aside class="panel party">
-        <h2 class="panel-title">가족 파티</h2>
-        <div id="member-tabs" class="party-list" role="group" aria-label="누가 할까요?"></div>
-      </aside>
+    <!-- 로그인: 내 이름과 색 -->
+    <section id="screen-login" class="screen login" aria-label="로그인" hidden>
+      <form id="login-form" class="panel login-card" autocomplete="off">
+        <p class="eyebrow">반가워요!</p>
+        <h2 class="screen-title">내 이름을 알려 주세요</h2>
+        <label class="field-label" for="name-input">이름 (8글자까지)</label>
+        <input id="name-input" class="text-input" type="text" maxlength="8" placeholder="예: 보리" required>
+        <p class="field-label" id="swatch-label">내 동글이 색</p>
+        <div id="swatches" class="swatches" role="radiogroup" aria-labelledby="swatch-label"></div>
+        <button id="login-btn" class="big-btn" type="submit">시작하기</button>
+        <p class="note">이름별로 코인과 간식이 이 기기에 저장돼요.</p>
+      </form>
+    </section>
 
+    <!-- 홈: 내 퀘스트와 내 동글이 -->
+    <section id="screen-home" class="screen home home2" aria-label="오늘의 퀘스트" hidden>
       <div class="panel quests">
         <div class="quest-head">
           <div>
@@ -54,18 +65,48 @@
         <p id="feed-note" class="note" aria-live="polite"></p>
       </aside>
 
-      <button id="reset-btn" class="link-btn" type="button">기록 처음부터 지우기</button>
+      <button id="reset-btn" class="link-btn" type="button">내 기록 처음부터 지우기</button>
     </section>
 
-    <!-- 일요일 게임: 캐릭터와 시작 버튼 -->
-    <section id="screen-ready" class="screen ready" aria-label="일요일 가족 게임" hidden>
+    <!-- 가족 게임: 방 만들기 / 참가 -->
+    <section id="screen-lobby" class="screen lobby" aria-label="가족 게임" hidden>
       <div class="ready-head">
-        <p class="eyebrow">일요일 가족 게임</p>
+        <p class="eyebrow">가족 게임</p>
         <h2 class="screen-title">섬 오르기</h2>
-        <p class="screen-sub">내 키를 눌러 점프! 밟은 섬은 곧 떨어져요.</p>
+        <p class="screen-sub">← → 로 움직이고 Space 로 점프! 각자 자기 기기에서 함께 해요.</p>
+      </div>
+      <div class="lobby-grid">
+        <div class="panel lobby-card">
+          <h3 class="panel-title">방 만들기</h3>
+          <p class="hint">내가 방장이 되어 방 코드를 가족에게 알려 줘요.</p>
+          <button id="create-btn" class="big-btn mid" type="button">방 만들기</button>
+        </div>
+        <form id="join-form" class="panel lobby-card" autocomplete="off">
+          <h3 class="panel-title">방 참가</h3>
+          <label class="field-label" for="code-input">방 코드 (4글자)</label>
+          <input id="code-input" class="text-input code-input" type="text" maxlength="4" placeholder="ABCD" autocapitalize="characters">
+          <button id="join-btn" class="big-btn mid alt" type="submit">참가하기</button>
+        </form>
+      </div>
+      <p id="lobby-msg" class="note lobby-msg" aria-live="polite"></p>
+      <button id="solo-btn" class="ghost-btn" type="button">혼자 연습하기</button>
+      <button id="lobby-back" class="link-btn" type="button">퀘스트 화면으로</button>
+    </section>
+
+    <!-- 방: 참가자 모이는 곳 -->
+    <section id="screen-room" class="screen room" aria-label="대기 방" hidden>
+      <div class="ready-head">
+        <p class="eyebrow">방 코드</p>
+        <h2 id="room-code" class="room-code"></h2>
+        <div class="link-row">
+          <input id="room-link" class="text-input" type="text" readonly aria-label="초대 링크">
+          <button id="copy-link" class="ghost-btn" type="button">링크 복사</button>
+        </div>
       </div>
       <ul id="roster" class="roster"></ul>
-      <button id="start-btn" class="big-btn start-btn" type="button">시작</button>
+      <button id="room-start" class="big-btn start-btn" type="button">시작</button>
+      <p id="room-wait" class="note" hidden>방장이 시작하면 바로 게임이 열려요.</p>
+      <button id="room-leave" class="ghost-btn" type="button">방 나가기</button>
     </section>
 
     <!-- 경기 화면 -->
@@ -84,9 +125,9 @@
     </section>
   </main>
 
-  <!-- 첫 화면 아래에 놓인 일요일 게임 버튼 -->
+  <!-- 홈 아래에 놓인 가족 게임 버튼 -->
   <div id="home-bottom" class="home-bottom" hidden>
-    <button id="to-game" class="game-go" type="button">일요일 · 가족 게임<small>모두 모여 섬 오르기!</small></button>
+    <button id="to-game" class="game-go" type="button">가족 게임 · 같이 놀기<small>방을 만들거나 코드로 참가해요</small></button>
   </div>
 
   <p id="toast" class="toast" role="status" aria-live="polite"></p>

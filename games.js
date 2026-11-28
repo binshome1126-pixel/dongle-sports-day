@@ -1,9 +1,13 @@
-/* 섬 오르기: 위로 떠 있는 섬을 밟으며 올라가는 점프 게임.
-   밟은 섬은 잠깐 흔들린 뒤 아래로 떨어지므로 빨리 다음 섬으로 점프해야 한다.
-   캐릭터는 섬 위에서만 왔다 갔다 하고, 키를 누르면 보던 방향으로 점프한다.
-   사람마다 자기 키(2명 A/L, 3명 A/G/L, 4명 A/F/J/L)로 자기 칸에서 동시에 달린다.
-   공개 함수: window.DongleGames.start({mount, gameId, players, onFinish}) -> {destroy()}
-   결과: {gameId:'island-climb', scores:{id:올라간 섬 수}, winnerIds:[id,...]} */
+/* 섬 오르기: 위로 떠 있는 섬을 밟으며 올라가는 멀티플레이 점프 게임.
+   방향키(← →)로 움직이고 스페이스로 점프한다. (폰은 화면 버튼)
+   밟은 섬은 흔들리다가 떨어지므로 빨리 다음 섬으로 올라가야 한다.
+   각자 자기 기기에서 자기 캐릭터를 조작하고, 서로의 위치를 메시지로 주고받아 한 화면에 함께 보여 준다.
+   공개 함수:
+     window.DongleGames.start({mount, gameId, players, localId, seed, send, onFinish}) -> {destroy(), receive(msg)}
+       players: [{id,name,color,snacks}], localId: 내 id, seed: 모두 같은 섬 배치를 만드는 숫자,
+       send(msg): 다른 참가자에게 보내는 함수(혼자면 없어도 됨), receive(msg): 받은 메시지를 넣는다.
+   결과: {gameId:'island-climb', scores:{id:올라간 섬 수}, winnerIds:[id,...]}
+   방장(players[0])이 끝을 정해서 모두에게 알린다. */
 (() => {
   'use strict';
 
@@ -12,18 +16,25 @@
   const GRAVITY = 1900;
   const JUMP_V = 780;
   const RADIUS = 22;         // 캐릭터 반지름
-  const WALK = 95;           // 섬 위에서 왔다 갔다 하는 속도
-  const AIR_V = 125;         // 점프하면 보던 방향으로 날아가는 속도
-  const EDGE = 8;            // 섬 가장자리에서 방향을 바꾸는 여유(섬 밖으로는 나가지 않는다)
+  const MOVE = 150;          // 좌우 이동 속도(섬 위와 공중 모두)
+  const EDGE = 8;            // 섬 위에서는 가장자리를 넘어 걷지 않는다
+  const BUFFER = 0.12;       // 착지 직전에 누른 점프도 받아 준다
   const WOBBLE_START = 1.7;  // 첫 섬들: 밟고 나서 흔들리는 시간(초)
-  const WOBBLE_END = 0.9;    // 높이 올라간 뒤의 흔들리는 시간
+  const WOBBLE_END = 0.6;    // 높이 올라간 뒤의 흔들리는 시간
   const FALL_START = 320;    // 첫 섬들이 떨어지는 가속도(느림)
-  const FALL_END = 1500;     // 높이 올라간 뒤의 가속도(빠름)
-  const GAP_MIN = 86;        // 섬 사이 세로 간격
+  const FALL_END = 1900;     // 높이 올라간 뒤의 가속도(빠름)
+  const GAP_MIN = 84;        // 섬 사이 세로 간격
   const COUNTDOWN = 3.2;
   const TIME_LIMIT = 60;
-  const KEY_SETS = { 1: ['A'], 2: ['A', 'L'], 3: ['A', 'G', 'L'], 4: ['A', 'F', 'J', 'L'] };
+  const MAX_LANE_PX = 320;   // 한 칸의 최대 화면 너비
+  const SEND_EVERY = 0.066;  // 내 상태를 보내는 간격(초)
+  const STALE = 5;           // 이 시간 동안 소식이 없으면 나간 것으로 본다
   const FONT = '"Malgun Gothic","Apple SD Gothic Neo",sans-serif';
+  const KEYMAP = {
+    ArrowLeft: 'left', KeyA: 'left',
+    ArrowRight: 'right', KeyD: 'right',
+    Space: 'jump', ArrowUp: 'jump', KeyW: 'jump'
+  };
 
   function rng(seed) {
     let a = seed >>> 0;
@@ -44,38 +55,37 @@
       islands: [ground],
       lastY: 0,
       count: 0,
-      prevC: ground.x,   // 직전 섬의 가운데
-      side: 1,           // 다음 섬이 있는 쪽(+1 오른쪽, -1 왼쪽)
+      prevC: ground.x,
       cam: -64,
-      p: { x: ground.x, y: 0, vy: 0, vx: 0, island: ground, dir: 1, alive: true, score: 0 }
+      lastMsg: 0,
+      tx: ground.x,
+      ty: 0,
+      p: { x: ground.x, y: 0, vy: 0, island: ground, dir: 1, alive: true, score: 0, buf: 0 }
     };
   }
 
-  // 점프 거리(공중 시간 x 가로 속도)를 계산해서 섬을 놓는다.
-  // 닿을 수는 있지만 가장자리 쪽에서 정확히 뛰어야 하는 아슬아슬한 간격이고,
-  // 올라갈수록 섬이 좁아지고 간격의 오차가 커진다.
+  // 모두 같은 seed로 같은 순서의 난수를 쓰므로 모든 기기에서 섬 배치가 같다.
+  // 올라갈수록 섬이 좁아지고, 다음 섬이 점프로 닿는 한계에 가깝게 멀어진다.
   function generate(lane, upto) {
     while (lane.lastY < upto) {
       lane.count += 1;
       const d = Math.min(1, lane.count / 35);
-      const gap = GAP_MIN + 14 * d + lane.rand() * 22;
-      const w = 112 - 34 * d + lane.rand() * 14;
-      const air = (JUMP_V + Math.sqrt(JUMP_V * JUMP_V - 2 * GRAVITY * gap)) / GRAVITY; // 그 높이로 내려오며 닿는 시간
-      const reach = AIR_V * air;
-      const lo = -(40 + 15 * d);
-      const hi = 30 + 15 * d;
-      const u = lo + lane.rand() * (hi - lo);
+      const gap = GAP_MIN + 16 * d + lane.rand() * 22;
+      const w = 108 - 36 * d + lane.rand() * 14;
+      const air = (JUMP_V + Math.sqrt(JUMP_V * JUMP_V - 2 * GRAVITY * gap)) / GRAVITY;
+      const reach = MOVE * air;
+      const maxOff = reach * (0.5 + 0.8 * d);
+      const off = 24 + lane.rand() * Math.max(0, maxOff - 24);
       const minC = w / 2 + 6;
       const maxC = LANE_W - w / 2 - 6;
-      let side = lane.side;
-      let c = lane.prevC + side * (reach + u);
-      if ((c < minC || c > maxC) && lane.count > 1) { // 첫 섬은 처음 보던 오른쪽에 둔다
+      let side = lane.rand() < 0.5 ? -1 : 1;
+      let c = lane.prevC + side * off;
+      if (c < minC || c > maxC) {
         side = -side;
-        c = lane.prevC + side * (reach + u);
+        c = lane.prevC + side * off;
       }
       c = Math.max(minC, Math.min(maxC, c));
       lane.prevC = c;
-      lane.side = -side; // 착지하면 몸을 돌리므로 다음은 반대쪽
       lane.lastY += gap;
       lane.islands.push({
         x: c, w, y: lane.lastY, off: 0, vy: 0, t: 0, state: 'idle', n: lane.count,
@@ -87,13 +97,7 @@
 
   const top = (i) => i.y + i.off;
 
-  function jump(p) {
-    p.vy = JUMP_V;
-    p.vx = p.dir * AIR_V;
-    p.island = null;
-  }
-
-  function stepLane(lane, dt, Hl) {
+  function stepIslands(lane, dt) {
     for (const i of lane.islands) {
       if (i.state === 'wobble') {
         i.t += dt;
@@ -103,22 +107,39 @@
         i.off -= i.vy * dt;
       }
     }
+  }
+
+  function updateCam(lane, dt, Hl) {
+    const target = lane.p.y - Hl * 0.32;
+    if (target > lane.cam) lane.cam += (target - lane.cam) * Math.min(1, dt * 6);
+    generate(lane, lane.cam + Hl + 160);
+  }
+
+  function jump(p) {
+    p.vy = JUMP_V;
+    p.island = null;
+    p.buf = 0;
+  }
+
+  // 내 캐릭터: 키 입력으로 움직인다.
+  function stepLocal(lane, dt, input, Hl) {
+    stepIslands(lane, dt);
     const p = lane.p;
     if (!p.alive) return;
+    const mx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    if (mx) p.dir = mx;
+    p.buf = Math.max(0, p.buf - dt);
 
     if (p.island) {
-      // 섬 위에서만 왔다 갔다 한다.
       const i = p.island;
       const lo = i.x - i.w / 2 + EDGE;
       const hi = i.x + i.w / 2 - EDGE;
-      p.x += p.dir * WALK * dt;
-      if (p.x >= hi) { p.x = hi; p.dir = -1; }
-      if (p.x <= lo) { p.x = lo; p.dir = 1; }
+      p.x = Math.max(lo, Math.min(hi, p.x + mx * MOVE * dt));
       p.y = top(i);
+      if (p.buf > 0) jump(p);
     } else {
-      // 점프하면 보던 방향으로 계속 날아간다.
       const prev = p.y;
-      p.x = Math.max(RADIUS * 0.6, Math.min(LANE_W - RADIUS * 0.6, p.x + p.vx * dt));
+      p.x = Math.max(RADIUS * 0.6, Math.min(LANE_W - RADIUS * 0.6, p.x + mx * MOVE * dt));
       p.vy -= GRAVITY * dt;
       p.y += p.vy * dt;
       if (p.vy <= 0) {
@@ -129,28 +150,56 @@
             p.y = t;
             p.vy = 0;
             p.island = i;
-            if (p.vx !== 0) p.dir = p.vx > 0 ? -1 : 1; // 착지하면 몸을 돌려 다음 섬 쪽을 본다
-            p.vx = 0;
             p.x = Math.max(i.x - i.w / 2 + EDGE, Math.min(i.x + i.w / 2 - EDGE, p.x));
             if (i.state === 'idle' && !i.solid) {
               i.state = 'wobble';
               i.t = 0;
               if (i.n > 0) p.score += 1;
             }
+            if (p.buf > 0) jump(p);
             break;
           }
         }
       }
     }
-
-    const target = p.y - Hl * 0.32;
-    if (target > lane.cam) lane.cam += (target - lane.cam) * Math.min(1, dt * 6);
-    generate(lane, lane.cam + Hl + 160);
+    updateCam(lane, dt, Hl);
     if (p.y < lane.cam - 30) {
       p.alive = false;
       p.island = null;
     }
   }
+
+  // 다른 사람 캐릭터: 받은 위치를 따라간다. 섬 흔들림과 낙하는 같은 규칙으로 직접 계산한다.
+  function stepRemote(lane, dt, Hl) {
+    stepIslands(lane, dt);
+    const p = lane.p;
+    const k = Math.min(1, dt * 16);
+    p.x += (lane.tx - p.x) * k;
+    p.y += (lane.ty - p.y) * k;
+    if (p.alive || lane.ty > lane.cam) updateCam(lane, dt, Hl);
+  }
+
+  function applyState(lane, m, now) {
+    const p = lane.p;
+    lane.lastMsg = now;
+    lane.tx = Number(m.x) || 0;
+    lane.ty = Number(m.y) || 0;
+    p.vy = Number(m.vy) || 0;
+    p.dir = m.d < 0 ? -1 : 1;
+    p.score = Math.max(0, Math.floor(Number(m.s) || 0));
+    if (!m.a) { p.alive = false; p.island = null; return; }
+    if (m.n >= 0) {
+      let isl = lane.islands.find((i) => i.n === m.n);
+      while (!isl && lane.count < m.n) { generate(lane, lane.lastY + 1); isl = lane.islands.find((i) => i.n === m.n); }
+      if (isl) {
+        p.island = isl;
+        if (isl.state === 'idle' && !isl.solid) { isl.state = 'wobble'; isl.t = 0; }
+      }
+    } else {
+      p.island = null;
+    }
+  }
+
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -189,7 +238,7 @@
     ctx.restore();
   }
 
-  function drawLane(ctx, lane, rx, ry, rw, rh, time) {
+  function drawLane(ctx, lane, rx, ry, rw, rh, time, isMe) {
     const s = rw / LANE_W;
     const Hl = rh / s;
     const sy = (wy) => Hl - (wy - lane.cam);
@@ -207,7 +256,6 @@
     g.addColorStop(1, '#f3ecff');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, LANE_W, Hl);
-    // 천천히 내려가는 구름
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     for (let k = 0; k < 4; k++) {
       const span = Hl + 120;
@@ -239,54 +287,47 @@
         ctx.arc(p.x, feet - RADIUS, RADIUS, 0, Math.PI * 2);
         ctx.fill();
       }
-      // 섬 위에 있을 때: 점프하면 날아갈 방향을 화살표로 보여 준다.
-      if (p.island) {
-        const ax = p.x + p.dir * (RADIUS + 14);
-        const ay = feet - RADIUS;
-        ctx.fillStyle = 'rgba(47,42,69,0.6)';
-        ctx.beginPath();
-        ctx.moveTo(ax + p.dir * 9, ay);
-        ctx.lineTo(ax - p.dir * 3, ay - 8);
-        ctx.lineTo(ax - p.dir * 3, ay + 8);
-        ctx.closePath();
-        ctx.fill();
-      }
+      // 보고 있는 방향 표시
+      const ax = p.x + p.dir * (RADIUS + 14);
+      const ay = feet - RADIUS;
+      ctx.fillStyle = 'rgba(47,42,69,0.6)';
+      ctx.beginPath();
+      ctx.moveTo(ax + p.dir * 9, ay);
+      ctx.lineTo(ax - p.dir * 3, ay - 8);
+      ctx.lineTo(ax - p.dir * 3, ay + 8);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // 윗줄: 이름과 올라간 섬 수
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.fillStyle = isMe ? 'rgba(255,243,194,0.95)' : 'rgba(255,255,255,0.82)';
     ctx.fillRect(0, 0, LANE_W, 34);
     ctx.fillStyle = '#2f2a45';
     ctx.font = `800 16px ${FONT}`;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.fillText(pl.name, 10, 17);
+    ctx.fillText(isMe ? `${pl.name} (나)` : pl.name, 10, 17);
     ctx.textAlign = 'right';
     ctx.fillText(`${p.score}섬`, LANE_W - 10, 17);
-
-    // 아랫줄: 내 키
-    const bw = 64;
-    roundRect(ctx, LANE_W / 2 - bw / 2, Hl - 34, bw, 26, 8);
-    ctx.fillStyle = '#fff';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#2f2a45';
-    ctx.stroke();
-    ctx.fillStyle = '#2f2a45';
-    ctx.textAlign = 'center';
-    ctx.font = `900 16px ${FONT}`;
-    ctx.fillText(`키 ${lane.key}`, LANE_W / 2, Hl - 21);
 
     if (!p.alive) {
       ctx.fillStyle = 'rgba(47,42,69,0.55)';
       ctx.fillRect(0, 34, LANE_W, Hl - 34);
       ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
       ctx.font = `900 30px ${FONT}`;
       ctx.fillText('추락!', LANE_W / 2, Hl * 0.42);
       ctx.font = `800 18px ${FONT}`;
       ctx.fillText(`${p.score}섬 올랐어요`, LANE_W / 2, Hl * 0.42 + 34);
     }
     ctx.restore();
+    if (isMe) {
+      ctx.save();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#6f50bf';
+      ctx.strokeRect(rx + 2, ry + 2, rw - 4, rh - 4);
+      ctx.restore();
+    }
   }
 
   function start(options) {
@@ -294,41 +335,61 @@
     const mount = opts.mount;
     const players = (Array.isArray(opts.players) ? opts.players : []).slice(0, 4);
     const onFinish = typeof opts.onFinish === 'function' ? opts.onFinish : () => {};
-    if (!mount || !players.length) return { destroy() {} };
+    const send = typeof opts.send === 'function' ? opts.send : null;
+    if (!mount || !players.length) return { destroy() {}, receive() {} };
 
-    const keys = KEY_SETS[Math.max(1, Math.min(4, players.length))];
-    const seed = (Date.now() & 0xffff) + 17;
-    const lanes = players.map((pl, i) => {
-      const lane = makeLane(pl, seed);
-      lane.key = keys[i];
-      return lane;
-    });
+    const localId = opts.localId;
+    const isHost = players[0].id === localId;           // 방장이 끝을 정한다
+    const seed = (Number(opts.seed) || Date.now()) & 0x7fffffff;
+    const lanes = players.map((pl) => makeLane(pl, seed));
+    const mine = lanes.find((l) => l.player.id === localId) || null;
 
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;';
     const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'display:block;width:100%;touch-action:manipulation;';
+    canvas.style.cssText = 'display:block;width:100%;touch-action:none;';
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', '섬 오르기 경기 화면');
-    mount.replaceChildren(canvas);
+    const hint = document.createElement('p');
+    hint.className = 'fq-hint';
+    hint.textContent = '← → 로 움직이고, Space 로 점프!';
+    const pad = document.createElement('div');
+    pad.className = 'fq-pad';
+    const btn = (cls, text, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = cls;
+      b.textContent = text;
+      b.setAttribute('aria-label', label);
+      return b;
+    };
+    const bLeft = btn('fq-btn', '◀', '왼쪽으로 이동');
+    const bRight = btn('fq-btn', '▶', '오른쪽으로 이동');
+    const bJump = btn('fq-btn fq-jump', '점프', '점프');
+    pad.append(bLeft, bRight, bJump);
+    wrap.append(canvas, hint, pad);
+    mount.replaceChildren(wrap);
     const ctx = canvas.getContext('2d');
+
     let W = 0;
     let H = 0;
     let dpr = 1;
-
     let cols = lanes.length;
     let rows = 1;
     let cw = 0;
     let ch = 0;
+    let x0 = 0;
 
-    // 좁은 화면(폰)에서는 3~4명을 2×2로 놓아 칸을 크게 쓴다.
+    // 좁은 화면에서는 3~4명을 2×2로 놓아 칸을 크게 쓴다. 칸은 너무 넓어지지 않게 가운데로 모은다.
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       W = Math.max(280, mount.clientWidth || 640);
       cols = W < 560 && lanes.length > 2 ? 2 : lanes.length;
       rows = Math.ceil(lanes.length / cols);
-      const maxH = rows > 1 ? 780 : 620;
-      H = Math.round(Math.max(380, Math.min(window.innerHeight * (rows > 1 ? 0.78 : 0.7), maxH)));
-      cw = W / cols;
+      H = Math.round(Math.max(380, Math.min(window.innerHeight * (rows > 1 ? 0.72 : 0.7), rows > 1 ? 740 : 620)));
+      cw = Math.min(W / cols, MAX_LANE_PX);
       ch = H / rows;
+      x0 = (W - cw * cols) / 2;
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       canvas.style.height = H + 'px';
@@ -336,137 +397,199 @@
     resize();
 
     let phase = 'count';
-    let clock = 0;      // 카운트다운과 경기 시간
+    let clock = 0;
     let endClock = 0;
     let finished = false;
     let destroyed = false;
     let raf = 0;
     let last = 0;
-    const held = new Set();
+    let sendT = 0;
+    let now = 0;
+    const input = { left: false, right: false };
 
-    // 카운트다운 동안 보이는 첫 장면을 만든다.
     lanes.forEach((l) => generate(l, 700));
 
-    function press(i) {
-      if (phase !== 'play' || destroyed) return;
-      const p = lanes[i].p;
-      if (!p.alive) return;
-      if (p.island) jump(p);
+    function jumpPress() {
+      if (phase !== 'play' || destroyed || !mine || !mine.p.alive) return;
+      if (mine.p.island) jump(mine.p);
+      else mine.p.buf = BUFFER;
     }
 
     const ac = new AbortController();
     const sig = { signal: ac.signal };
     window.addEventListener('keydown', (e) => {
-      if (e.repeat || held.has(e.code)) return;
-      const i = keys.findIndex((k) => e.code === 'Key' + k);
-      if (i < 0 || i >= lanes.length) return;
-      held.add(e.code);
+      const k = KEYMAP[e.code];
+      if (!k) return;
       e.preventDefault();
-      press(i);
+      if (k === 'jump') { if (!e.repeat) jumpPress(); } else input[k] = true;
     }, sig);
-    window.addEventListener('keyup', (e) => held.delete(e.code), sig);
-    window.addEventListener('blur', () => held.clear(), sig);
+    window.addEventListener('keyup', (e) => {
+      const k = KEYMAP[e.code];
+      if (k === 'left' || k === 'right') input[k] = false;
+    }, sig);
+    window.addEventListener('blur', () => { input.left = false; input.right = false; }, sig);
     window.addEventListener('resize', resize, sig);
-    canvas.addEventListener('pointerdown', (e) => {
-      const r = canvas.getBoundingClientRect();
-      const col = Math.min(cols - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * cols)));
-      const row = Math.min(rows - 1, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * rows)));
-      const i = row * cols + col;
-      if (i < lanes.length) press(i);
-    }, sig);
 
-    function finish() {
-      if (finished || destroyed) return;
-      finished = true;
+    // 화면 버튼(폰): 누르고 있는 동안 이동, 누르면 점프
+    const hold = (el, key) => {
+      const on = (e) => { e.preventDefault(); input[key] = true; };
+      const off = () => { input[key] = false; };
+      el.addEventListener('pointerdown', on, sig);
+      el.addEventListener('pointerup', off, sig);
+      el.addEventListener('pointerleave', off, sig);
+      el.addEventListener('pointercancel', off, sig);
+    };
+    hold(bLeft, 'left');
+    hold(bRight, 'right');
+    bJump.addEventListener('pointerdown', (e) => { e.preventDefault(); jumpPress(); }, sig);
+
+    function results() {
       const scores = {};
       lanes.forEach((l) => { scores[l.player.id] = l.p.score; });
       const best = Math.max(...Object.values(scores));
       const winnerIds = lanes.filter((l) => l.p.score === best).map((l) => l.player.id);
-      onFinish({ gameId: GAME_ID, scores, winnerIds });
+      return { gameId: GAME_ID, scores, winnerIds };
     }
 
-    function frame(now) {
-      if (destroyed) return;
-      const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
-      last = now;
-      const time = now / 1000;
-      clock += dt;
+    function finish(result) {
+      if (finished || destroyed) return;
+      finished = true;
+      onFinish(result);
+    }
 
+    function receive(m) {
+      if (!m || destroyed) return;
+      if (m.t === 'st') {
+        const lane = lanes.find((l) => l.player.id === m.id);
+        if (lane && lane !== mine) applyState(lane, m, now);
+      } else if (m.t === 'left') {
+        const lane = lanes.find((l) => l.player.id === m.id);
+        if (lane && lane !== mine) { lane.p.alive = false; lane.p.island = null; }
+      } else if (m.t === 'end' && !isHost) {
+        const r = m.result;
+        if (r && r.scores) finish({ gameId: GAME_ID, scores: r.scores, winnerIds: r.winnerIds || [] });
+      }
+    }
+
+    function frame(ts) {
+      if (destroyed) return;
+      const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+      last = ts;
+      const time = ts / 1000;
+      clock += dt;
+      now += dt;
       const Hl = ch / (cw / LANE_W);
+
       if (phase === 'count' && clock >= COUNTDOWN) {
         phase = 'play';
         clock = 0;
       }
+      if (phase === 'play' || phase === 'end') {
+        lanes.forEach((l) => {
+          if (l === mine) stepLocal(l, dt, input, Hl);
+          else stepRemote(l, dt, Hl);
+        });
+        // 오래 소식이 없는 사람은 나간 것으로 본다
+        if (phase === 'play') {
+          lanes.forEach((l) => {
+            if (l !== mine && l.p.alive && now - l.lastMsg > STALE + COUNTDOWN && send) {
+              l.p.alive = false;
+              l.p.island = null;
+            }
+          });
+        }
+      }
       if (phase === 'play') {
-        lanes.forEach((l) => stepLane(l, dt, Hl));
+        if (send && mine) {
+          sendT += dt;
+          if (sendT >= SEND_EVERY) {
+            sendT = 0;
+            const p = mine.p;
+            send({ t: 'st', id: mine.player.id, x: +p.x.toFixed(1), y: +p.y.toFixed(1), vy: Math.round(p.vy), d: p.dir, n: p.island ? p.island.n : -1, a: p.alive ? 1 : 0, s: p.score });
+          }
+        }
         if (lanes.every((l) => !l.p.alive) || clock >= TIME_LIMIT) {
           phase = 'end';
           endClock = 0;
+          if (send && mine) {
+            const p = mine.p;
+            send({ t: 'st', id: mine.player.id, x: p.x, y: p.y, vy: 0, d: p.dir, n: p.island ? p.island.n : -1, a: p.alive ? 1 : 0, s: p.score });
+          }
         }
       } else if (phase === 'end') {
         endClock += dt;
-        lanes.forEach((l) => stepLane(l, dt, Hl));
-        if (endClock > 1.4) finish();
+        if (isHost) {
+          if (endClock > 1.4) {
+            const r = results();
+            if (send) send({ t: 'end', result: r });
+            finish(r);
+          }
+        } else if (endClock > 6) {
+          finish(results()); // 방장의 알림이 오지 않으면 내 화면 기준으로 끝낸다
+        }
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#e9e3f8';
+      ctx.fillRect(0, 0, W, H);
       lanes.forEach((l, i) => {
-        drawLane(ctx, l, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch, time);
+        drawLane(ctx, l, x0 + (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch, time, l === mine);
       });
       ctx.fillStyle = 'rgba(47,42,69,0.35)';
-      for (let c = 1; c < cols; c++) ctx.fillRect(c * cw - 1, 0, 2, H);
-      for (let r = 1; r < rows; r++) ctx.fillRect(0, r * ch - 1, W, 2);
+      for (let c = 1; c < cols; c++) ctx.fillRect(x0 + c * cw - 1, 0, 2, H);
+      for (let r = 1; r < rows; r++) ctx.fillRect(x0, r * ch - 1, cw * cols, 2);
 
-      // 가운데 안내
-      const fs = Math.min(W, 640);
+      const fs = Math.min(cw * cols, 640);
+      const cx = W / 2;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (phase === 'count') {
         const n = Math.ceil(COUNTDOWN - clock - 0.2);
         ctx.fillStyle = 'rgba(47,42,69,0.45)';
-        ctx.fillRect(0, H * 0.28, W, H * 0.3);
+        ctx.fillRect(x0, H * 0.28, cw * cols, H * 0.3);
         ctx.fillStyle = '#fff';
         ctx.font = `900 ${Math.round(fs * 0.16)}px ${FONT}`;
-        ctx.fillText(n > 0 ? String(n) : 'GO!', W / 2, H * 0.38);
-        ctx.font = `800 ${Math.round(fs * 0.04)}px ${FONT}`;
-        ctx.fillText('내 키로 점프! 밟은 섬은 곧 떨어져요', W / 2, H * 0.51);
+        ctx.fillText(n > 0 ? String(n) : 'GO!', cx, H * 0.38);
+        ctx.font = `800 ${Math.round(Math.max(14, fs * 0.04))}px ${FONT}`;
+        ctx.fillText('← → 이동, Space 점프! 밟은 섬은 곧 떨어져요', cx, H * 0.51);
       } else if (phase === 'play') {
         const left = Math.max(0, Math.ceil(TIME_LIMIT - clock));
         ctx.fillStyle = 'rgba(47,42,69,0.78)';
-        roundRect(ctx, W / 2 - 40, 38, 80, 28, 14);
+        roundRect(ctx, cx - 40, 38, 80, 28, 14);
         ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.font = `800 16px ${FONT}`;
-        ctx.fillText(`${left}초`, W / 2, 52);
+        ctx.fillText(`${left}초`, cx, 52);
         if (clock < 1.2) {
           ctx.font = `900 ${Math.round(fs * 0.1)}px ${FONT}`;
           ctx.strokeStyle = 'rgba(47,42,69,0.7)';
           ctx.lineWidth = 6;
-          ctx.strokeText('GO!', W / 2, H * 0.38);
-          ctx.fillText('GO!', W / 2, H * 0.38);
+          ctx.strokeText('GO!', cx, H * 0.38);
+          ctx.fillText('GO!', cx, H * 0.38);
         }
       } else if (phase === 'end') {
         ctx.fillStyle = 'rgba(47,42,69,0.55)';
-        ctx.fillRect(0, H * 0.4, W, H * 0.16);
+        ctx.fillRect(x0, H * 0.4, cw * cols, H * 0.16);
         ctx.fillStyle = '#fff';
         ctx.font = `900 ${Math.round(fs * 0.09)}px ${FONT}`;
-        ctx.fillText('경기 끝!', W / 2, H * 0.48);
+        ctx.fillText('경기 끝!', cx, H * 0.48);
       }
       raf = requestAnimationFrame(frame);
     }
     raf = requestAnimationFrame(frame);
 
     return {
+      receive,
       destroy() {
         destroyed = true;
         cancelAnimationFrame(raf);
         ac.abort();
-        held.clear();
-        if (canvas.parentNode === mount) mount.removeChild(canvas);
+        input.left = false;
+        input.right = false;
+        if (wrap.parentNode === mount) mount.removeChild(wrap);
       }
     };
   }
 
-  window.DongleGames = { start, gameIds: [GAME_ID], _sim: { makeLane, generate, stepLane, jump, top } };
+  window.DongleGames = { start, gameIds: [GAME_ID], _sim: { makeLane, generate, stepLocal, jump, top, MOVE, JUMP_V, GRAVITY } };
 })();
